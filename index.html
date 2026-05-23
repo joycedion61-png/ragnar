@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ragnar - Action RPG Side-Scroller (Code 11)</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        body {
+            background-color: #0c1017; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            position: relative;
+        }
+
+        #game-container {
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            background-color: #a0c4ff;
+            border: 4px solid #3d5a80;
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            image-rendering: pixelated; 
+            image-rendering: crisp-edges;
+        }
+
+        #hud-info {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #293241;
+            font-size: 11px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            pointer-events: none;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 6px 12px;
+            border-radius: 4px;
+            border: 1px solid #3d5a80;
+            z-index: 10;
+            white-space: nowrap;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        /* --- STYLES DES BOUTONS VIRTUELS MOBILES --- */
+        .btn-virtuel {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            background: rgba(255, 255, 255, 0.75);
+            border: 2px solid #3d5a80;
+            border-radius: 50%;
+            color: #293241;
+            font-weight: bold;
+            font-size: 20px;
+            display: none; 
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            touch-action: none;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        }
+
+        .btn-virtuel:active {
+            background: rgba(255, 143, 0, 0.8);
+            border-color: #e65100;
+            transform: scale(0.95);
+        }
+
+        /* Bouton Spécial Inventaire en haut à droite */
+        #btn-inventaire {
+            font-size: 22px;
+            background: rgba(240, 244, 248, 0.85);
+        }
+
+        /* Disposition Mobile Portrait */
+        @media (orientation: portrait) {
+            #game-container {
+                flex-direction: column;
+                width: 100%;
+                height: 100%;
+            }
+            .btn-virtuel { display: flex; }
+            #btn-gauche { left: 15px; bottom: 50px; }
+            #btn-droite { left: 85px; bottom: 50px; }
+            
+            #btn-saut { right: 15px; bottom: 95px; width: 55px; height: 55px; }
+            #btn-competence { right: 80px; bottom: 40px; width: 65px; height: 65px; background: rgba(255, 213, 79, 0.8); }
+            #btn-inventaire { right: 15px; top: 70px; width: 50px; height: 50px; }
+        }
+
+        /* Disposition Mobile Paysage */
+        @media (orientation: paysage) and (max-height: 600px) {
+            .btn-virtuel { display: flex; }
+            #btn-gauche { left: 20px; bottom: 20px; }
+            #btn-droite { left: 95px; bottom: 20px; }
+            
+            #btn-saut { right: 20px; bottom: 85px; width: 55px; height: 55px; }
+            #btn-competence { right: 90px; bottom: 15px; width: 65px; height: 65px; background: rgba(255, 213, 79, 0.8); }
+            #btn-inventaire { right: 20px; top: 20px; width: 50px; height: 50px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="hud-info">RAGNAR - Menu Principal</div>
+    
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        
+        <!-- Boutons de déplacements -->
+        <div id="btn-gauche" class="btn-virtuel">◀</div>
+        <div id="btn-droite" class="btn-virtuel">▶</div>
+        
+        <!-- Nouveaux boutons d'actions et menus -->
+        <div id="btn-competence" class="btn-virtuel">⚡</div>
+        <div id="btn-saut" class="btn-virtuel">▲</div>
+        <div id="btn-inventaire" class="btn-virtuel">🎒</div>
+    </div>
+    
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        canvas.width = 800;
+        canvas.height = 450;
+
+        let ecranActif = "menu"; 
+        let inventaireOuvert = false;
+
+        const GRAVITE = 0.50;
+        const FROTTEMENT = 0.82; 
+        let temps = 0; 
+
+        // --- GESTION ENTRÉES CLAVIER ---
+        const keys = {};
+        window.addEventListener("keydown", (e) => { 
+            keys[e.key.toLowerCase()] = true; 
+            
+            if (ecranActif === "jeu") {
+                // Touche E : Utiliser Compétence (Gagner XP pour la démo)
+                if (e.key.toLowerCase() === 'e') actionCompetence();
+                // Touche I : Ouvrir/Fermer l'inventaire
+                if (e.key.toLowerCase() === 'i') actionInventaire();
+            }
+        });
+        window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+
+        // --- GESTION DES BOUTONS TACTILES MOBILES ---
+        const btnG = document.getElementById("btn-gauche");
+        const btnD = document.getElementById("btn-droite");
+        const btnS = document.getElementById("btn-saut");
+        const btnComp = document.getElementById("btn-competence");
+        const btnInv = document.getElementById("btn-inventaire");
+
+        btnG.addEventListener("touchstart", (e) => { e.preventDefault(); keys["q"] = true; });
+        btnG.addEventListener("touchend", () => { keys["q"] = false; });
+        btnD.addEventListener("touchstart", (e) => { e.preventDefault(); keys["d"] = true; });
+        btnD.addEventListener("touchend", () => { keys["d"] = false; });
+        btnS.addEventListener("touchstart", (e) => { e.preventDefault(); keys[" "] = true; });
+        btnS.addEventListener("touchend", () => { keys[" "] = false; });
+        
+        // Actions tactiles pour les nouveaux boutons
+        btnComp.addEventListener("touchstart", (e) => { 
+            e.preventDefault(); 
+            if (ecranActif === "jeu") actionCompetence();
+        });
+        btnInv.addEventListener("touchstart", (e) => { 
+            e.preventDefault(); 
+            if (ecranActif === "jeu") actionInventaire();
+        });
+
+        function actionCompetence() {
+            gagnerXP(35); // Déclenche la compétence (gain d'XP)
+        }
+
+        function actionInventaire() {
+            inventaireOuvert = !inventaireOuvert;
+        }
+
+        const souris = { x: 0, y: 0 };
+        
+        const boutonsMenu = {
+            histoire: { x: 250, y: 220, w: 300, h: 40, survolé: false },
+            combat: { x: 250, y: 280, w: 300, h: 40, survolé: false },
+            dev: { x: 200, y: 340, w: 400, h: 40, survolé: false }
+        };
+
+        const zonesPersos = {
+            guerrier: { x: 70, y: 160, w: 200, h: 220, survolé: false, nom: "Guerrier (Humain)", desc: "HP Initiaux: 70 | MP Initiaux: 20" },
+            mage: { x: 300, y: 160, w: 200, h: 220, survolé: false, nom: "Mage", desc: "HP Initiaux: 35 | MP Initiaux: 55" },
+            elfe: { x: 530, y: 160, w: 200, h: 220, survolé: false, nom: "Elfe", desc: "HP Initiaux: 48 | MP Initiaux: 42" }
+        };
+
+        const configClasses = {
+            guerrier: { armure: "#949cb4", reflet: "#e0af68", cape: "#b63b4f", cuir: "#543a32", peau: "#fbc4b2", ombre: "#1f2335" },
+            mage: { robe: "#2b3c66", bordure: "#dfa343", chapeau: "#1a1d29", magie: "#b983f7", peau: "#e9b3a2", ombre: "#11131c" },
+            elfe: { tunique: "#3b6644", cuir: "#664631", cheveux: "#e6c367", echarpe: "#8fa358", peau: "#fcd1c4", ombre: "#16241a" }
+        };
+
+        let raceSelectionnee = "guerrier";
+
+        // --- SYSTÈME DE STATS ---
+        const joueurStats = {
+            niveau: 1,
+            xp: 0,
+            xpNecessaire: 100,
+            vie: 100,
+            vieMax: 100,
+            mana: 40,
+            manaMax: 40,
+            baseVieMax: 100,
+            baseManaMax: 40,
+            texteAnimationLevelUp: 0
+        };
+
+        // --- STRUCTURE DE L'INVENTAIRE ---
+        const inventairesParClasse = {
+            guerrier: { arme: "Épée en Fer Lourd", armure: "Platines du Lion", relique: "Emblème Brisé" },
+            mage: { arme: "Bâton d'Améthyste", armure: "Robe des Astres", relique: "Larme de Phénix" },
+            elfe: { arme: "Arc Long en If", armure: "Tunique de Sylve", relique: "Flèche d'Émeraude" }
+        };
+
+        // --- INTÉGRATION DES OISEAUX ---
+        const oiseaux = [];
+        function initialiserOiseaux() {
+            for (let i = 0; i < 5; i++) {
+                oiseaux.push({
+                    x: Math.random() * canvas.width + canvas.width, 
+                    y: Math.random() * 120 + 30,                     
+                    vitesse: Math.random() * 1.5 + 1.0,             
+                    taille: Math.random() * 4 + 5,                  
+                    decalageBattement: Math.random() * Math.PI * 2   
+                });
+            }
+        }
+        initialiserOiseaux();
+
+        function initialiserStatsClasse(classe) {
+            joueurStats.niveau = 1;
+            joueurStats.xp = 0;
+            joueurStats.xpNecessaire = 100;
+            joueurStats.texteAnimationLevelUp = 0;
+            inventaireOuvert = false;
+
+            if (classe === "guerrier") {
+                joueurStats.baseVieMax = 70;
+                joueurStats.baseManaMax = 20;
+            } else if (classe === "mage") {
+                joueurStats.baseVieMax = 35;
+                joueurStats.baseManaMax = 55;
+            } else if (classe === "elfe") {
+                joueurStats.baseVieMax = 48;
+                joueurStats.baseManaMax = 42;
+            }
+            
+            recalculerStats();
+            joueurStats.vie = joueurStats.vieMax;
+            joueurStats.mana = joueurStats.manaMax;
+        }
+
+        function recalculerStats() {
+            let multiplicateur = 1 + (joueurStats.niveau - 1) * 0.10;
+            joueurStats.vieMax = Math.round(joueurStats.baseVieMax * multiplicateur);
+            joueurStats.manaMax = Math.round(joueurStats.baseManaMax * multiplicateur);
+        }
+
+        function gagnerXP(montant) {
+            joueurStats.xp += montant;
+            if (joueurStats.xp >= joueurStats.xpNecessaire) {
+                joueurStats.xp -= joueurStats.xpNecessaire;
+                joueurStats.niveau++;
+                joueurStats.xpNecessaire = Math.round(joueurStats.xpNecessaire * 1.2);
+                
+                recalculerStats();
+                joueurStats.vie = joueurStats.vieMax;
+                joueurStats.mana = joueurStats.manaMax;
+                joueurStats.texteAnimationLevelUp = 90; 
+            }
+        }
+
+        function actualiserPositionSouris(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            souris.x = (clientX - rect.left) * (canvas.width / rect.width);
+            souris.y = (clientY - rect.top) * (canvas.height / rect.height);
+        }
+
+        canvas.addEventListener("mousemove", (e) => actualiserPositionSouris(e.clientX, e.clientY));
+        canvas.addEventListener("touchstart", (e) => {
+            if (e.touches.length > 0) actualiserPositionSouris(e.touches[0].clientX, e.touches[0].clientY);
+        });
+
+        function gererClicOuTap() {
+            if (ecranActif === "menu") {
+                if (boutonsMenu.histoire.survolé) {
+                    ecranActif = "selection";
+                    document.getElementById("hud-info").innerText = "SÉLECTIONNEZ LE HÉROS";
+                }
+                if (boutonsMenu.combat.survolé) { alert("Le Mode Combat Libre arrive bientôt !"); }
+                if (boutonsMenu.dev.survolé) { alert("Développeur : Angelo. Projet : Ragnar."); }
+            } 
+            else if (ecranActif === "selection") {
+                for (let classe in zonesPersos) {
+                    if (zonesPersos[classe].survolé) {
+                        raceSelectionnee = classe;
+                        initialiserStatsClasse(classe); 
+                        ecranActif = "jeu";
+                        document.getElementById("hud-info").innerText = `RAGNAR - HISTOIRE (${classe.toUpperCase()})`;
+                    }
+                }
+            }
+        }
+
+        canvas.addEventListener("click", gererClicOuTap);
+
+        const joueur = {
+            x: 100,
+            y: 300,
+            w: 26, 
+            h: 52, 
+            vitesseX: 0,
+            vitesseY: 0,
+            vitesseCourse: 4.2, 
+            forceSaut: 11.0,    
+            surLeSol: false,
+            direction: "droite", 
+            historiquePositions: [] 
+        };
+
+        const arbresArrierePlan = [{x: 40, t: 45}, {x: 280, t: 60}, {x: 520, t: 50}, {x: 720, t: 40}];
+
+        const plateformes = [
+            { x: 0, y: 390, w: 800, h: 60, couleur: "#6e473b", bordure: "#4f772d" }, 
+            { x: 120, y: 280, w: 160, h: 16, couleur: "#8d5b4c", bordure: "#90a955" },
+            { x: 420, y: 220, w: 220, h: 16, couleur: "#8d5b4c", bordure: "#90a955" },
+            { x: 80, y: 150, w: 200, h: 16, couleur: "#8d5b4c", bordure: "#90a955" },
+            { x: 620, y: 310, w: 130, h: 16, couleur: "#8d5b4c", bordure: "#90a955" }
+        ];
+
+        function updateOiseaux() {
+            oiseaux.forEach(o => {
+                o.x -= o.vitesse;
+                if (o.x < -20) {
+                    o.x = canvas.width + Math.random() * 50;
+                    o.y = Math.random() * 120 + 30;
+                    o.vitesse = Math.random() * 1.5 + 1.0;
+                }
+            });
+        }
+
+        function dessinerOiseaux() {
+            oiseaux.forEach(o => {
+                let cycle = Math.sin(temps * 0.2 + o.decalageBattement);
+                ctx.beginPath();
+                ctx.moveTo(o.x, o.y);
+                if (cycle > 0) {
+                    ctx.lineTo(o.x - o.taille, o.y - o.taille * 0.5);
+                    ctx.moveTo(o.x, o.y);
+                    ctx.lineTo(o.x + o.taille, o.y - o.taille * 0.5);
+                } else {
+                    ctx.lineTo(o.x - o.taille, o.y + o.taille * 0.2);
+                    ctx.moveTo(o.x, o.y);
+                    ctx.lineTo(o.x + o.taille, o.y + o.taille * 0.2);
+                }
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = "rgba(60, 90, 115, 0.45)";
+                ctx.stroke();
+            });
+        }
+
+        function dessinerCielEnsoleille() {
+            let cielDegrade = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            cielDegrade.addColorStop(0, "#8ecae6"); 
+            cielDegrade.addColorStop(0.6, "#e0f2fe"); 
+            cielDegrade.addColorStop(1, "#fefae0"); 
+            ctx.fillStyle = cielDegrade;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+            ctx.beginPath();
+            ctx.arc(680, 75, 45, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = "rgba(255, 236, 179, 0.25)";
+            ctx.beginPath();
+            ctx.arc(680, 75, 80, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+            ctx.beginPath();
+            ctx.moveTo(680, 75);
+            ctx.lineTo(0, 200);
+            ctx.lineTo(0, 400);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        function dessinerPersonnage(x, y, dir, classe, opacite = 1, estGhost = false) {
+            ctx.save();
+            ctx.globalAlpha = opacite;
+
+            let enMouvementUnite = (ecranActif === "jeu" && Math.abs(joueur.vitesseX) > 0.4) || ecranActif === "selection";
+            let cycleCourse = enMouvementUnite ? temps * 0.35 : temps * 0.06;
+            let bobbingY = Math.sin(cycleCourse) * (enMouvementUnite ? 2.5 : 0.6);
+            let enAir = (ecranActif === "jeu" && !joueur.surLeSol);
+
+            ctx.translate(x + joueur.w / 2, y + joueur.h / 2);
+            if (dir === "gauche") ctx.scale(-1, 1);
+            ctx.translate(-(x + joueur.w / 2), -(y + joueur.h / 2));
+
+            const col = configClasses[classe];
+
+            if (!estGhost) {
+                ctx.fillStyle = "rgba(40, 30, 20, 0.25)"; 
+                let echelleOmbre = enAir ? Math.max(0.3, 1 - Math.abs(joueur.vitesseY) * 0.05) : 1 + Math.abs(bobbingY) * 0.04;
+                ctx.beginPath();
+                ctx.ellipse(x + joueur.w / 2, y + joueur.h, 15 * echelleOmbre, 4.5, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            let jambeGaucheRot = Math.sin(cycleCourse) * 8;
+            let jambeDroiteRot = -Math.sin(cycleCourse) * 8;
+            if (enAir) {
+                jambeGaucheRot = joueur.vitesseY < 0 ? -6 : 3;
+                jambeDroiteRot = joueur.vitesseY < 0 ? 8 : -2;
+            }
+
+            if (!estGhost) {
+                if (classe === "guerrier") {
+                    ctx.fillStyle = "#8a2b3b"; 
+                    ctx.fillRect(x + 3, y + 18 + bobbingY, joueur.w - 12, joueur.h - 22);
+                    ctx.fillStyle = col.cape;
+                    ctx.beginPath();
+                    ctx.moveTo(x + 5, y + 17 + bobbingY);
+                    let extX = enAir ? -12 + joueur.vitesseY : (enMouvementUnite ? -13 - Math.sin(temps*0.25)*3 : -5);
+                    ctx.bezierCurveTo(x + extX, y + 27 + bobbingY, x + extX - 3, y + joueur.h - 10, x + 3, y + joueur.h - 4);
+                    ctx.lineTo(x + joueur.w / 2, y + joueur.h - 6);
+                    ctx.lineTo(x + joueur.w - 12, y + 19 + bobbingY);
+                    ctx.fill();
+                } 
+                else if (classe === "elfe") {
+                    ctx.fillStyle = col.cuir;
+                    ctx.save();
+                    ctx.translate(x + 6, y + 20 + bobbingY);
+                    ctx.rotate(-0.4);
+                    ctx.fillRect(0, 0, 5, 15); 
+                    ctx.fillStyle = col.cheveux; 
+                    ctx.fillRect(1, -4, 1, 4);
+                    ctx.fillRect(3, -5, 1, 5);
+                    ctx.restore();
+                }
+            }
+
+            let couleurJambeBase = classe === "guerrier" ? col.armure : (classe === "mage" ? col.robe : col.tunique);
+            let couleurBotteBase = classe === "guerrier" ? col.cuir : (classe === "mage" ? col.ombre : col.cuir);
+
+            ctx.fillStyle = couleurJambeBase;
+            ctx.fillRect(x + 7 + jambeGaucheRot, y + 36, 5, 12); 
+            ctx.fillStyle = couleurBotteBase; 
+            ctx.fillRect(x + 6 + jambeGaucheRot, y + 47, 7, 5);  
+
+            ctx.fillStyle = couleurJambeBase;
+            ctx.fillRect(x + joueur.w - 13 + jambeDroiteRot, y + 36, 5, 12);
+            ctx.fillStyle = couleurBotteBase; 
+            ctx.fillRect(x + joueur.w - 14 + jambeDroiteRot, y + 46, 7, 6);
+
+            let corpsY = y + 17 + bobbingY;
+            if (classe === "guerrier") {
+                ctx.fillStyle = "rgba(0,0,0,0.3)";
+                ctx.fillRect(x + 4, corpsY, joueur.w - 8, 20); 
+                ctx.fillStyle = col.armure;
+                ctx.fillRect(x + 4, corpsY, joueur.w - 9, 19); 
+                ctx.fillStyle = col.reflet;
+                ctx.fillRect(x + joueur.w - 8, corpsY + 2, 2, 10); 
+            } 
+            else if (classe === "mage") {
+                ctx.fillStyle = col.robe;
+                ctx.fillRect(x + 5, corpsY, joueur.w - 10, 20); 
+                ctx.fillStyle = col.bordure;
+                ctx.fillRect(x + 5, corpsY + 18, joueur.w - 10, 2); 
+            } 
+            else if (classe === "elfe") {
+                ctx.fillStyle = col.tunique;
+                ctx.fillRect(x + 5, corpsY, joueur.w - 10, 20); 
+                ctx.fillStyle = col.cuir;
+                ctx.fillRect(x + 4, corpsY + 10, joueur.w - 8, 3); 
+            }
+
+            ctx.save();
+            let brasAng = enAir ? -0.5 : (enMouvementUnite ? Math.sin(cycleCourse + Math.PI) * 0.5 : 0.1);
+            ctx.translate(x + 9, corpsY + 4);
+            ctx.rotate(brasAng);
+            ctx.fillStyle = classe === "guerrier" ? col.armure : (classe === "mage" ? col.robe : col.tunique);
+            ctx.fillRect(-2, 0, 4.5, 11); 
+            ctx.fillStyle = col.peau;
+            ctx.fillRect(-2, 11, 4, 3.5); 
+            ctx.restore();
+
+            let teteY = y + 2 + bobbingY;
+            ctx.fillStyle = col.peau;
+            ctx.fillRect(x + joueur.w / 2 - 2, teteY + 12, 4, 3); 
+
+            if (classe === "guerrier") {
+                ctx.fillStyle = col.armure;
+                ctx.beginPath();
+                ctx.arc(x + joueur.w / 2, teteY + 6, 7.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = col.reflet;
+                ctx.fillRect(x + joueur.w / 2 - 1.5, teteY - 4, 3, 4);
+            } 
+            else if (classe === "mage") {
+                ctx.fillStyle = col.peau;
+                ctx.beginPath();
+                ctx.arc(x + joueur.w / 2, teteY + 7, 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = col.chapeau;
+                ctx.beginPath();
+                ctx.moveTo(x + joueur.w / 2 - 13, teteY + 2);
+                ctx.lineTo(x + joueur.w / 2 + 13, teteY + 2);
+                ctx.lineTo(x + joueur.w / 2 + 3, teteY - 14);
+                ctx.closePath();
+                ctx.fill();
+            } 
+            else if (classe === "elfe") {
+                ctx.fillStyle = col.peau;
+                ctx.beginPath();
+                ctx.arc(x + joueur.w / 2, teteY + 7, 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = col.cheveux;
+                ctx.fillRect(x + joueur.w / 2 - 6, teteY + 3, 5, 10); 
+                ctx.fillStyle = col.echarpe;
+                ctx.fillRect(x + joueur.w / 2 - 5, teteY + 12, 11, 4);
+            }
+
+            ctx.restore();
+        }
+
+        function dessinerInterfaceStats() {
+            const departX = 20;
+            const departY = 16;
+            const largeurMaxBarre = 160; 
+            const hauteurBarre = 13;
+
+            ctx.fillStyle = "rgba(41, 50, 65, 0.85)";
+            ctx.fillRect(departX - 6, departY - 6, largeurMaxBarre + 60, 52);
+
+            ctx.fillStyle = "#1d2430";
+            ctx.fillRect(departX, departY, largeurMaxBarre, hauteurBarre);
+            let ratioVie = joueurStats.vie / joueurStats.vieMax;
+            ctx.fillStyle = "#ff3366"; 
+            ctx.fillRect(departX, departY, largeurMaxBarre * ratioVie, hauteurBarre);
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 9px Arial";
+            ctx.fillText(`HP: ${Math.round(joueurStats.vie)} / ${joueurStats.vieMax}`, departX + 6, departY + 10);
+
+            const manaY = departY + hauteurBarre + 4;
+            ctx.fillStyle = "#1d2430";
+            ctx.fillRect(departX, manaY, largeurMaxBarre, hauteurBarre);
+            let ratioMana = joueurStats.mana / joueurStats.manaMax;
+            ctx.fillStyle = "#3399ff"; 
+            ctx.fillRect(departX, manaY, largeurMaxBarre * ratioMana, hauteurBarre);
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(`MP: ${Math.round(joueurStats.mana)} / ${joueurStats.manaMax}`, departX + 6, manaY + 10);
+
+            const xpY = manaY + hauteurBarre + 4;
+            ctx.fillStyle = "#1d2430";
+            ctx.fillRect(departX, xpY, largeurMaxBarre, hauteurBarre - 3);
+            let ratioXp = joueurStats.xp / joueurStats.xpNecessaire;
+            ctx.fillStyle = "#00e676"; 
+            ctx.fillRect(departX, xpY, largeurMaxBarre * ratioXp, hauteurBarre - 3);
+            
+            ctx.fillStyle = "#00e676";
+            ctx.font = "bold 10px Arial";
+            ctx.fillText(`NIV. ${joueurStats.niveau}`, departX + largeurMaxBarre + 8, xpY + 8);
+            
+            ctx.fillStyle = "#cbd5e1";
+            ctx.font = "9px Arial";
+            ctx.fillText("[⚡] compétence (E)", departX + largeurMaxBarre + 8, departY + 10);
+            ctx.fillText("[🎒] inventaire (I)", departX + largeurMaxBarre + 8, departY + 22);
+
+            if (joueurStats.texteAnimationLevelUp > 0) {
+                joueurStats.texteAnimationLevelUp--;
+                ctx.save();
+                ctx.fillStyle = "#e65100"; 
+                ctx.font = "bold 34px Arial";
+                ctx.shadowColor = "#ffb74d";
+                ctx.shadowBlur = 12;
+                ctx.textAlign = "center";
+                let alpha = Math.min(1, joueurStats.texteAnimationLevelUp / 30);
+                ctx.globalAlpha = alpha;
+                ctx.fillText("LEVEL UP !", canvas.width / 2, 160 - (90 - joueurStats.texteAnimationLevelUp) * 0.4);
+                ctx.restore();
+            }
+        }
+
+        // --- NOUVELLE FONCTION : DESSINER PANNEAU INVENTAIRE ---
+        function dessinerInventaire() {
+            if (!inventaireOuvert) return;
+
+            const invX = 220;
+            const invY = 80;
+            const invW = 360;
+            const invH = 260;
+
+            // Arrière-plan du conteneur d'inventaire
+            ctx.fillStyle = "rgba(27, 38, 59, 0.95)";
+            ctx.strokeStyle = "#e65100";
+            ctx.lineWidth = 3;
+            ctx.fillRect(invX, invY, invW, invH);
+            ctx.strokeRect(invX, invY, invW, invH);
+
+            // Titre
+            ctx.fillStyle = "#fefae0";
+            ctx.font = "bold 18px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText("SAC À DOS - ÉQUIPEMENT", invX + invW / 2, invY + 30);
+
+            // Ligne de séparation
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(invX + 20, invY + 45);
+            ctx.lineTo(invX + invW - 20, invY + 45);
+            ctx.stroke();
+
+            // Récupérer les objets correspondants à la classe active
+            const items = inventairesParClasse[raceSelectionnee];
+
+            // Rendu des slots d'équipement
+            const slots = [
+                { type: "Arme ⚔️", nom: items.arme, y: invY + 70 },
+                { type: "Armure 🛡️", nom: items.armure, y: invY + 130 },
+                { type: "Relique 🔮", nom: items.relique, y: invY + 190 }
+            ];
+
+            slots.forEach(slot => {
+                // Fond de slot
+                ctx.fillStyle = "rgba(13, 19, 33, 0.7)";
+                ctx.fillRect(invX + 25, slot.y, invW - 50, 45);
+                ctx.strokeStyle = "#3d5a80";
+                ctx.strokeRect(invX + 25, slot.y, invW - 50, 45);
+
+                // Libellé type
+                ctx.fillStyle = "#ffb74d";
+                ctx.font = "bold 11px Arial";
+                ctx.textAlign = "left";
+                ctx.fillText(slot.type, invX + 40, slot.y + 26);
+
+                // Nom de l'équipement
+                ctx.fillStyle = "#ffffff";
+                ctx.font = "14px Arial";
+                ctx.fillText(slot.nom, invX + 120, slot.y + 26);
+            });
+        }
+
+        function gameLoop() {
+            temps++;
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function update() {
+            updateOiseaux();
+
+            if (ecranActif === "menu") {
+                for (let cle in boutonsMenu) {
+                    let b = boutonsMenu[cle];
+                    b.survolé = (souris.x >= b.x && souris.x <= b.x + b.w && souris.y >= b.y && souris.y <= b.y + b.h);
+                }
+            } 
+            else if (ecranActif === "selection") {
+                for (let classe in zonesPersos) {
+                    let z = zonesPersos[classe];
+                    z.survolé = (souris.x >= z.x && souris.x <= z.x + z.w && souris.y >= z.y && souris.y <= z.y + z.h);
+                }
+            }
+            else if (ecranActif === "jeu") {
+                // Bloquer les déplacements si l'inventaire est affiché à l'écran
+                if (!inventaireOuvert) {
+                    if (keys["arrowleft"] || keys["q"]) {
+                        joueur.vitesseX = -joueur.vitesseCourse;
+                        joueur.direction = "gauche";
+                    } else if (keys["arrowright"] || keys["d"]) {
+                        joueur.vitesseX = joueur.vitesseCourse;
+                        joueur.direction = "droite";
+                    } else {
+                        joueur.vitesseX *= FROTTEMENT;
+                    }
+
+                    if (keys[" "] && joueur.surLeSol) {
+                        joueur.vitesseY = -joueur.forceSaut;
+                        joueur.surLeSol = false;
+                        keys[" "] = false;
+                    }
+                } else {
+                    joueur.vitesseX *= FROTTEMENT; 
+                }
+
+                joueur.vitesseY += GRAVITE;
+
+                if (Math.abs(joueur.vitesseX) > 3.5) {
+                    joueur.historiquePositions.push({ x: joueur.x, y: joueur.y, dir: joueur.direction });
+                    if (joueur.historiquePositions.length > 5) joueur.historiquePositions.shift();
+                } else {
+                    if (joueur.historiquePositions.length > 0) joueur.historiquePositions.shift();
+                }
+
+                joueur.x += joueur.vitesseX;
+                joueur.y += joueur.vitesseY;
+                joueur.surLeSol = false;
+
+                plateformes.forEach(plat => {
+                    if (joueur.x < plat.x + plat.w && joueur.x + joueur.w > plat.x &&
+                        joueur.y < plat.y + plat.h && joueur.y + joueur.h > plat.y) {
+                        
+                        if (joueur.vitesseY > 0 && (joueur.y + joueur.h - joueur.vitesseY) <= plat.y) {
+                            joueur.y = plat.y - joueur.h;
+                            joueur.vitesseY = 0;
+                            joueur.surLeSol = true;
+                        }
+                        else if (joueur.vitesseY < 0 && (joueur.y - joueur.vitesseY) >= plat.y + plat.h) {
+                            joueur.y = plat.y + plat.h;
+                            joueur.vitesseY = 0;
+                        }
+                    }
+                });
+
+                if (joueur.x < 0) joueur.x = 0;
+                if (joueur.x > canvas.width - joueur.w) joueur.x = canvas.width - joueur.w;
+            }
+        }
+
+        function draw() {
+            dessinerCielEnsoleille();
+            dessinerOiseaux();
+
+            if (ecranActif === "menu") {
+                let pulsationTitre = Math.sin(temps * 0.05) * 4;
+                ctx.fillStyle = "#e65100";
+                ctx.font = "bold 64px 'Segoe UI', Arial";
+                ctx.textAlign = "center";
+                ctx.shadowColor = "#ffb74d";
+                ctx.shadowBlur = 8;
+                ctx.fillText("RAGNAR", canvas.width / 2, 100 + pulsationTitre);
+                
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = "#293241";
+                ctx.font = "italic bold 16px 'Courier New', monospace";
+                ctx.fillText("CRÉÉ PAR SPIDIFOX", canvas.width / 2, 140 + pulsationTitre);
+
+                for (let cle in boutonsMenu) {
+                    let b = boutonsMenu[cle];
+                    ctx.fillStyle = b.survolé ? "#fcf6bd" : "#ffffff";
+                    ctx.strokeStyle = b.survolé ? "#e65100" : "#3d5a80";
+                    ctx.lineWidth = 2;
+                    ctx.fillRect(b.x, b.y, b.w, b.h);
+                    ctx.strokeRect(b.x, b.y, b.w, b.h);
+                    
+                    ctx.fillStyle = "#293241";
+                    ctx.font = "bold 14px Arial";
+                    let txt = cle === "histoire" ? "MODE HISTOIRE" : cle === "combat" ? "MODE COMBAT LIBRE" : "EN SAVOIR PLUS SUR LE DÉVELOPPEUR";
+                    ctx.fillText(txt, b.x + b.w / 2, b.y + 25);
+                }
+            } 
+            else if (ecranActif === "selection") {
+                ctx.fillStyle = "#293241";
+                ctx.font = "bold 24px Arial";
+                ctx.textAlign = "center";
+                ctx.fillText("SÉLECTIONNEZ VOTRE GUERRIER", canvas.width / 2, 60);
+
+                for (let classe in zonesPersos) {
+                    let z = zonesPersos[classe];
+                    ctx.fillStyle = z.survolé ? "#ffffff" : "rgba(255,255,255,0.6)";
+                    ctx.strokeStyle = z.survolé ? "#e65100" : "#3d5a80";
+                    ctx.lineWidth = z.survolé ? 3 : 1;
+                    ctx.fillRect(z.x, z.y, z.w, z.h);
+                    ctx.strokeRect(z.x, z.y, z.w, z.h);
+
+                    dessinerPersonnage(z.x + z.w / 2 - joueur.w / 2, z.y + 40, "droite", classe, 1, false);
+
+                    ctx.fillStyle = "#293241";
+                    ctx.font = "bold 18px Arial";
+                    ctx.fillText(z.nom, z.x + z.w / 2, z.y + 155);
+
+                    ctx.fillStyle = "#4f5d75";
+                    ctx.font = "11px Arial";
+                    ctx.fillText(z.desc, z.x + z.w / 2, z.y + 185);
+                }
+            }
+            else if (ecranActif === "jeu") {
+                arbresArrierePlan.forEach(a => {
+                    ctx.fillStyle = "rgba(144, 169, 85, 0.4)";
+                    ctx.beginPath();
+                    ctx.moveTo(a.x, 390);
+                    ctx.lineTo(a.x + a.t, 390 - a.t * 1.5);
+                    ctx.lineTo(a.x + a.t * 2, 390);
+                    ctx.fill();
+                });
+
+                plateformes.forEach(plat => {
+                    ctx.fillStyle = plat.couleur; 
+                    ctx.fillRect(plat.x, plat.y, plat.w, plat.h);
+                    ctx.fillStyle = plat.bordure; 
+                    ctx.fillRect(plat.x, plat.y, plat.w, 5);
+
+                    ctx.fillStyle = plat.bordure;
+                    for(let hx = plat.x + 10; hx < plat.x + plat.w; hx += 25) {
+                        ctx.fillRect(hx, plat.y - 3, 3, 3);
+                    }
+                });
+
+                joueur.historiquePositions.forEach((pos, index) => {
+                    let opacite = (index + 1) / (joueur.historiquePositions.length * 4);
+                    dessinerPersonnage(pos.x, pos.y, pos.dir, raceSelectionnee, opacite, true);
+                });
+
+                dessinerPersonnage(joueur.x, joueur.y, joueur.direction, raceSelectionnee, 1, false);
+
+                dessinerInterfaceStats();
+                
+                // Dessiner par-dessus tout le reste si ouvert
+                dessinerInventaire();
+            }
+        }
+
+        gameLoop();
+    </script>
+</body>
+</html>
